@@ -32,10 +32,23 @@ st.info(
 # API KEY CONFIGURATION
 # ==========================================
 
-if "LLM_API_KEY" in st.secrets:
-    os.environ["LLM_API_KEY"] = st.secrets["LLM_API_KEY"]
-if "GROQ_API_KEY" in st.secrets:
-    os.environ["GROQ_API_KEY"] = st.secrets["GROQ_API_KEY"]
+# Load local .env if present (never committed) without extra dependencies
+_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+if os.path.isfile(_env_path):
+    with open(_env_path, encoding="utf-8") as _ef:
+        for _line in _ef:
+            _line = _line.strip()
+            if _line and not _line.startswith("#") and "=" in _line:
+                _k, _v = _line.split("=", 1)
+                os.environ.setdefault(_k.strip(), _v.strip())
+
+try:
+    if "LLM_API_KEY" in st.secrets:
+        os.environ["LLM_API_KEY"] = st.secrets["LLM_API_KEY"]
+    if "GROQ_API_KEY" in st.secrets:
+        os.environ["GROQ_API_KEY"] = st.secrets["GROQ_API_KEY"]
+except Exception:
+    pass
 
 
 # ==========================================
