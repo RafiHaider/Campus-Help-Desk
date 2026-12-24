@@ -4,8 +4,10 @@ __pycache__/
 *.py[cod]
 .env
 .streamlit/secrets.toml
-feedback.jsonl
-calculation_notes.txt
+*.db
 mlruns/
 mlflow.db
+feedback.jsonl
+feedback_log.csv
+calculation_notes.txt
 .pytest_cache/

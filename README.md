@@ -457,3 +457,87 @@ Further improvements and formal user evaluation are required before final deploy
 
 **Formal User Evaluation:** Pending
 
+
+
+---
+
+## Week 13: MLOps
+
+- **Reproducible:** Pinned runtime (`requirements.txt`) and dev/CI (`requirements-dev.txt`) dependencies; `.env.example` committed, `.env` and `*.db` ignored; `pytest.ini` configured; clean-environment `.venv` install and import verified (`ok`).
+- **Tracking:** `scripts/run_eval.py` logs real runs to MLflow SQLite backend (`sqlite:///mlflow.db`, experiment `product-evals`, run named by Git commit `39f0ee9`). Live baseline accuracy/refusal accuracy pending valid Groq API key (the provided key returned `HTTP 401 Invalid API Key`).
+- **Container:** `Dockerfile` (`python:3.12-slim`, non-root `appuser`, layer-cached `requirements.txt`, `HEALTHCHECK` calling `healthcheck.py`, bound to `0.0.0.0:8501`). Local Docker daemon not installed; CI `image` job builds `helpdesk:ci` on GitHub runners.
+- **CI:** `.github/workflows/ci.yml` runs `pytest -q` (6 fast keyless tests passing), `scripts/run_eval.py --out evals/metrics.json --no-mlflow`, `scripts/check_regression.py evals/metrics.json evals/baseline.json`, and `docker build -t helpdesk:ci .`. Red/green GitHub Actions run links pending push + `LLM_API_KEY` repository secret + valid `evals/baseline.json`.
+- **Monitoring:** Structured JSON logs to `stdout` (`monitoring/logs.py`) with no question text or PII, invoked inside `product.answer()` and `app.py`; drift report (`monitoring/drift.py`, `scripts/run_drift.py`) verified: `stable` (`PSI 0.010`), `watch` (`PSI 0.142`), and `ALERT` (`PSI 0.691`).
+- **Architecture:** Diagram below; ADRs in `docs/adr/` ([ADR 001](docs/adr/001-llm-provider-and-fallback.md), [ADR 002](docs/adr/002-evaluation-gate-and-cadence.md)).
+
+### System Architecture & Failure Handling
+
+```mermaid
+flowchart LR
+    U[User Browser] -->|HTTP :8501| ST[Streamlit app.py]
+    ST -->|Local Python call| PR[product.py Agent]
+    PR -->|HTTPS POST /chat/completions\nTimeout: 30s | Retry: SDK default\nFallback: error message + log| LLM[Groq API openai/gpt-oss-20b]
+    PR -->|stdio subprocess\nFallback: error message + log| MCP[product_server.py MCP]
+    MCP -->|Local file read| PDF[(documents/*.pdf)]
+    MCP -->|Local CPU encode\nFallback: refuse if sim < 0.40| EMB[MiniLM-L12-v2]
+    PR -->|JSON stdout| LOGS[monitoring/logs.py]
+    ST -->|Masked feedback| FB[(feedback.jsonl)]
+    HC[healthcheck.py] -->|GET :8501/_stcore/health\nTimeout: 5s | Retries: 3| ST
+```
+
+### Part 1–5 Lab Notes
+
+- **Part 1 (API change & secrets):** `mlflow` 3.x removed default support for the legacy `./mlruns` file store (replaced by `sqlite:///mlflow.db`). Runtime dependencies live in `requirements.txt`; dev/CI tools (`pytest`, `mlflow`, `scipy`) live in `requirements-dev.txt`. Configuration (`PROVIDER`, `MODEL`) lives in `.env` locally (template in `.env.example`), and `LLM_API_KEY` lives in local `.env` (gitignored), Streamlit secrets, or GitHub Actions repository secret `LLM_API_KEY`.
+- **Part 2 (MLflow tracking):** Run command:
+  - `python scripts/run_eval.py --out evals/metrics.json`
+  - `cp evals/metrics.json evals/baseline.json` (after running with a valid API key)
+  - `mlflow ui --backend-store-uri sqlite:///mlflow.db`
+  - `TOP_K` and `CHUNK_SIZE` are configurable via environment variables for comparing a second run.
+  - Note: with a 7-question eval set, the binomial 95% confidence interval is wide (roughly ±35% near 0.5), so small differences between two runs should not be over-interpreted without expanding `evals/questions.csv`.
+- **Part 3 (Container layer caching):** Copying `requirements.txt` and running `pip install` before `COPY . .` caches the heavy dependency layer (`torch`, `sentence-transformers`, `streamlit`). Editing `app.py` only invalidates the final `COPY . .` layer (fast rebuild). Moving `COPY . .` above `pip install` invalidates the `pip install` layer on every code edit (slow full reinstall). Because Docker is not installed on this laptop, `.github/workflows/ci.yml` includes the `image` job to verify `docker build -t helpdesk:ci .` on GitHub's runners.
+- **Part 4 (CI tolerances & links):**
+  - Tolerances in `scripts/check_regression.py`: `accuracy` drop ≤ `0.05`, `refusal_accuracy` drop == `0.0` (must never invent ungrounded answers), `latency_p95_s` ≤ `1.5 × baseline + 0.5s`.
+  - Red run (intentional refusal regression on a branch PR): `[add GitHub Actions link after push]`
+  - Green run (reverted): `[add GitHub Actions link after push]`
+  - Full evaluation runs on every push and PR across 7 questions to keep weekly Groq token cost low.
+- **Part 5 (Drift report):** Verified with `python scripts/run_drift.py`:
+
+```text
+                    feature   psi  ks_stat   ks_p  level
+question_length (no change) 0.010    0.049 0.0884 stable
+  question_length (shifted) 0.691    0.345 0.0000  ALERT
+           latency_s (+25%) 0.142    0.159 0.0000  watch
+median length: 29 -> 43
+```
+
+  If `question_length` hits `ALERT` on real usage, students may be asking longer multi-part or mixed-language questions — inspect anonymized patterns, expand `evals/questions.csv` with representative queries, and re-check chunking/retrieval. If `latency_s` hits `watch`, investigate provider latency or MCP subprocess startup overhead.
+
+### Team LinkedIn Post Draft
+
+```text
+Week 13: Electronics & Robotics Help Desk got serious about reliability.
+
+- Every push runs our tests and evaluation
+- A quality gate blocks changes that make answers worse
+  (we broke it on purpose to prove it caught it)
+- Runs anywhere in one container, with a health check
+- Drift monitoring on real usage
+#MLOps #Docker #GitHubActions #BuildInPublic
+```
+
+### Check Your Understanding (Week 13)
+
+*Reference answers for team members (Rafi Haider, Muhammed Bilal, Khuaima Ahmad) to review and confirm individually:*
+
+1. **Why is `requirements.txt` copied before the rest of the code in the Dockerfile?**
+   Docker caches layers in order. Putting `COPY requirements.txt .` and `RUN pip install ...` before `COPY . .` lets Docker reuse the dependency layer when only application code changes, making rebuilds much faster.
+2. **An SLO of 99.9% over 30 days allows how many minutes of failure?**
+   `30 × 24 × 60 = 43,200` minutes; `(1 − 0.999) × 43,200 = 43.2` minutes of allowed downtime.
+3. **Three components in a chain have 99.9%, 99%, and 99.9% availability. What is the whole product's availability?**
+   `0.999 × 0.99 × 0.999 = 0.988021` (about `98.80%`).
+4. **Reference shares `[0.5, 0.5]`, current `[0.3, 0.7]`. Compute the PSI.**
+   `(0.3 − 0.5) × ln(0.3 / 0.5) + (0.7 − 0.5) × ln(0.7 / 0.5) ≈ 0.1695` (`watch`).
+5. **A canary expects 16 errors and sees 20. Should you roll back?**
+   No — for a Poisson count with mean 16, standard deviation is `sqrt(16) = 4`. Observing 20 is only `+1σ` above expected, which is within normal random variation. Keep monitoring before rolling back.
+6. **Why must the API key never be copied into the Docker image?**
+   Anyone with access to the image can inspect its layers and extract the key, deleting it in a later layer does not remove it from image history, and rotating a baked-in key forces rebuilding and redeploying the image. Inject secrets at runtime instead.

@@ -20,9 +20,9 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "documents")
 NOTES_FILE = os.path.join(BASE_DIR, "calculation_notes.txt")
 
-CHUNK_SIZE = 800
-OVERLAP = 150
-TOP_K = 4
+CHUNK_SIZE = int(os.environ.get("CHUNK_SIZE", "800"))
+OVERLAP = int(os.environ.get("OVERLAP", "150"))
+TOP_K = int(os.environ.get("TOP_K", "4"))
 
 server = MCPServer(
     "electronics-robotics-help-desk",

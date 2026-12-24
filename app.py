@@ -32,6 +32,8 @@ st.info(
 # API KEY CONFIGURATION
 # ==========================================
 
+if "LLM_API_KEY" in st.secrets:
+    os.environ["LLM_API_KEY"] = st.secrets["LLM_API_KEY"]
 if "GROQ_API_KEY" in st.secrets:
     os.environ["GROQ_API_KEY"] = st.secrets["GROQ_API_KEY"]
 

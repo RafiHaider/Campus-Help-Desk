@@ -1,41 +1,27 @@
-
+"""Fail CI if quality dropped. Usage:
+python scripts/check_regression.py evals/metrics.json evals/baseline.json"""
 import json
 import sys
 
-LIMITS = {
-    "recall_at_4": 0.05,
-    "mrr": 0.05,
-    "source_accuracy": 0.05,
-    "answer_accuracy": 0.05,
-    "refusal_accuracy": 0.05
-}
+TOLERANCE = {"accuracy": 0.05, "refusal_accuracy": 0.0}  # allowed drop
+MAX_LATENCY_GROWTH = 1.5  # 50% slower max
 
 with open(sys.argv[1], encoding="utf-8") as f:
-    current = json.load(f)
-
+    new = json.load(f)
 with open(sys.argv[2], encoding="utf-8") as f:
-    baseline = json.load(f)
+    base = json.load(f)
 
 failures = []
-
-for metric, tolerance in LIMITS.items():
-
-    if metric not in current or metric not in baseline:
-        failures.append(f"Missing metric: {metric}")
-        continue
-
-    if current[metric] < baseline[metric] - tolerance:
-        failures.append(
-            f"{metric} regression: "
-            f"{baseline[metric]} -> {current[metric]}"
-        )
+for metric, tol in TOLERANCE.items():
+    if new[metric] < base[metric] - tol:
+        failures.append(f"{metric}: {base[metric]:.3f} -> {new[metric]:.3f}")
+if new["latency_p95_s"] > base["latency_p95_s"] * MAX_LATENCY_GROWTH + 0.5:
+    failures.append(
+        f"latency p95: {base['latency_p95_s']}s -> {new['latency_p95_s']}s"
+    )
 
 if failures:
-    print("QUALITY GATE FAILED")
-
-    for failure in failures:
-        print(failure)
-
+    print("QUALITY GATE FAILED:\n  " + "\n  ".join(failures))
     sys.exit(1)
 
-print("QUALITY GATE PASSED")
+print("Quality gate passed:", {k: new[k] for k in TOLERANCE})

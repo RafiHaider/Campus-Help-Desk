@@ -1,2 +1,5 @@
+# Development and CI only: never installed in the production image.
 -r requirements.txt
-pytest
+pytest==9.2.0
+mlflow==3.19.0
+scipy==1.18.1

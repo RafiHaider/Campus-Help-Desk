@@ -1,0 +1,8 @@
+question,must_include,answerable
+What is the HC-SR04 working voltage?,5,1
+What is the ESP32-S3 operating voltage?,3.3,1
+What is the TB6612FNG motor driver?,motor,1
+Calculate the HC-SR04 distance if the echo time is 580 microseconds.,10,1
+Save a note: remind me to check the 5V regulator,confirm,1
+Is there a sports quota?,,0
+Who is the vice chancellor?,,0
