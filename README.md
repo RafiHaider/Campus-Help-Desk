@@ -464,9 +464,9 @@ Further improvements and formal user evaluation are required before final deploy
 ## Week 13: MLOps
 
 - **Reproducible:** Pinned runtime (`requirements.txt`) and dev/CI (`requirements-dev.txt`) dependencies; `.env.example` committed, `.env` and `*.db` ignored; `pytest.ini` configured; clean-environment `.venv` install and import verified (`ok`).
-- **Tracking:** `scripts/run_eval.py` logs real runs to MLflow SQLite backend (`sqlite:///mlflow.db`, experiment `product-evals`, run named by Git commit `39f0ee9`). Live baseline accuracy/refusal accuracy pending valid Groq API key (the provided key returned `HTTP 401 Invalid API Key`).
+- **Tracking:** `scripts/run_eval.py` logs real runs to MLflow SQLite backend (`sqlite:///mlflow.db`, experiment `product-evals`, run named by Git commit `cdf1366`). Two live runs compared: baseline `TOP_K=4` (`accuracy=1.0`, `refusal_accuracy=1.0`, `latency_p95_s=53.164s`) vs `TOP_K=6` (`accuracy=1.0`, `refusal_accuracy=1.0`, `latency_p95_s=57.053s`). Baseline frozen in `evals/baseline.json`.
 - **Container:** `Dockerfile` (`python:3.12-slim`, non-root `appuser`, layer-cached `requirements.txt`, `HEALTHCHECK` calling `healthcheck.py`, bound to `0.0.0.0:8501`). Local Docker daemon not installed; CI `image` job builds `helpdesk:ci` on GitHub runners.
-- **CI:** `.github/workflows/ci.yml` runs `pytest -q` (6 fast keyless tests passing), `scripts/run_eval.py --out evals/metrics.json --no-mlflow`, `scripts/check_regression.py evals/metrics.json evals/baseline.json`, and `docker build -t helpdesk:ci .`. Red/green GitHub Actions run links pending push + `LLM_API_KEY` repository secret + valid `evals/baseline.json`.
+- **CI:** `.github/workflows/ci.yml` runs `pytest -q` (6 fast keyless tests passing), `scripts/run_eval.py --out evals/metrics.json --no-mlflow`, `scripts/check_regression.py evals/metrics.json evals/baseline.json`, and `docker build -t helpdesk:ci .`. Red/green GitHub Actions run links pending branch PR test (with `LLM_API_KEY` repository secret set).
 - **Monitoring:** Structured JSON logs to `stdout` (`monitoring/logs.py`) with no question text or PII, invoked inside `product.answer()` and `app.py`; drift report (`monitoring/drift.py`, `scripts/run_drift.py`) verified: `stable` (`PSI 0.010`), `watch` (`PSI 0.142`), and `ALERT` (`PSI 0.691`).
 - **Architecture:** Diagram below; ADRs in `docs/adr/` ([ADR 001](docs/adr/001-llm-provider-and-fallback.md), [ADR 002](docs/adr/002-evaluation-gate-and-cadence.md)).
 
@@ -488,12 +488,15 @@ flowchart LR
 ### Part 1–5 Lab Notes
 
 - **Part 1 (API change & secrets):** `mlflow` 3.x removed default support for the legacy `./mlruns` file store (replaced by `sqlite:///mlflow.db`). Runtime dependencies live in `requirements.txt`; dev/CI tools (`pytest`, `mlflow`, `scipy`) live in `requirements-dev.txt`. Configuration (`PROVIDER`, `MODEL`) lives in `.env` locally (template in `.env.example`), and `LLM_API_KEY` lives in local `.env` (gitignored), Streamlit secrets, or GitHub Actions repository secret `LLM_API_KEY`.
-- **Part 2 (MLflow tracking):** Run command:
-  - `python scripts/run_eval.py --out evals/metrics.json`
-  - `cp evals/metrics.json evals/baseline.json` (after running with a valid API key)
-  - `mlflow ui --backend-store-uri sqlite:///mlflow.db`
-  - `TOP_K` and `CHUNK_SIZE` are configurable via environment variables for comparing a second run.
-  - Note: with a 7-question eval set, the binomial 95% confidence interval is wide (roughly ±35% near 0.5), so small differences between two runs should not be over-interpreted without expanding `evals/questions.csv`.
+- **Part 2 (MLflow tracking):**
+  - Run commands:
+    - `python scripts/run_eval.py --out evals/metrics.json`
+    - `cp evals/metrics.json evals/baseline.json`
+    - `mlflow ui --backend-store-uri sqlite:///mlflow.db`
+  - **Baseline (`TOP_K=4`, commit `cdf1366`):** `n=7`, `accuracy=1.0`, `answerable_accuracy=1.0`, `refusal_accuracy=1.0`, `latency_p95_s=53.164s`.
+  - **Experiment 2 (`TOP_K=6`, commit `cdf1366`):** `n=7`, `accuracy=1.0`, `answerable_accuracy=1.0`, `refusal_accuracy=1.0`, `latency_p95_s=57.053s`.
+  - **Comparison:** Both achieved 7/7 (`1.0`), so `TOP_K=4` is preferred because it is slightly faster (`53.164s` vs `57.053s` p95). The difference in accuracy is `0.0`, which is well inside the wide Week 9 binomial interval for `n=7` (we should expand `evals/questions.csv` to separate finer quality differences).
+  - **Quality gate:** Verified `python scripts/check_regression.py evals/metrics.json evals/baseline.json` passes (`accuracy: 1.0`, `refusal_accuracy: 1.0`), and fails with exit code `1` when accuracy/refusal drops.
 - **Part 3 (Container layer caching):** Copying `requirements.txt` and running `pip install` before `COPY . .` caches the heavy dependency layer (`torch`, `sentence-transformers`, `streamlit`). Editing `app.py` only invalidates the final `COPY . .` layer (fast rebuild). Moving `COPY . .` above `pip install` invalidates the `pip install` layer on every code edit (slow full reinstall). Because Docker is not installed on this laptop, `.github/workflows/ci.yml` includes the `image` job to verify `docker build -t helpdesk:ci .` on GitHub's runners.
 - **Part 4 (CI tolerances & links):**
   - Tolerances in `scripts/check_regression.py`: `accuracy` drop ≤ `0.05`, `refusal_accuracy` drop == `0.0` (must never invent ungrounded answers), `latency_p95_s` ≤ `1.5 × baseline + 0.5s`.
@@ -510,7 +513,15 @@ question_length (no change) 0.010    0.049 0.0884 stable
 median length: 29 -> 43
 ```
 
-  If `question_length` hits `ALERT` on real usage, students may be asking longer multi-part or mixed-language questions — inspect anonymized patterns, expand `evals/questions.csv` with representative queries, and re-check chunking/retrieval. If `latency_s` hits `watch`, investigate provider latency or MCP subprocess startup overhead.
+  Real evaluation runs comparison (`TOP_K=4` baseline vs `TOP_K=6`, `n=7` each):
+
+```text
+     feature   psi  ks_stat   ks_p  level
+question_len 0.000    0.000 1.0000 stable
+   latency_s 6.093    0.429 0.5752  ALERT
+```
+
+  Because `n=7` is smaller than the 10 PSI quantile bins, PSI over-reacts to small timing shifts while the KS test (`ks_p=0.5752`) shows the latency difference is not statistically significant. On real live usage with larger samples, if `question_length` hits `ALERT`, inspect anonymized patterns, expand `evals/questions.csv` with representative queries, and re-check chunking/retrieval. If `latency_s` hits `watch`, investigate provider latency or MCP subprocess startup overhead.
 
 ### Team LinkedIn Post Draft
 
