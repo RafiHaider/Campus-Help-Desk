@@ -3,6 +3,7 @@ import os
 import sys
 import json
 import asyncio
+import traceback
 from contextlib import AsyncExitStack
 
 from openai import OpenAI
@@ -379,6 +380,7 @@ def execute_action(action):
 
     except Exception as error:
 
-        print("Action error:", repr(error))
+        print("Agent error:", repr(error), flush=True)
+        traceback.print_exc()
 
         return "The action could not be completed."
